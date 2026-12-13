@@ -1,0 +1,70 @@
+﻿<Window x:Class="ArcticQuiz.AddQuestionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:ArcticQuiz"
+        mc:Ignorable="d"
+        Title="Конструктор вопроса" Height="550" Width="480">
+    <Grid Margin="18" Background="{StaticResource BgMainBrush}">
+        <Border Style="{StaticResource CardBorderStyle}">
+            <StackPanel>
+                <TextBlock Text="Новый вопрос в базу" FontSize="18" FontWeight="Bold" Margin="0,0,0,14"/>
+
+                <TextBlock Text="Категория / Викторина" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                <ComboBox x:Name="QuizTitleComboBox" IsEditable="True" Margin="0,4,0,12" Height="32" Padding="8,5"/>
+
+                <TextBlock Text="Формулировка вопроса" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                <TextBox x:Name="QuestionTextBox" Style="{StaticResource ModernTextBoxStyle}" Margin="0,4,0,12" Height="64" TextWrapping="Wrap" AcceptsReturn="True"/>
+
+                <Border Background="{StaticResource FrostedMistBrush}" CornerRadius="8" Padding="10,8" Margin="0,0,0,14">
+                    <CheckBox x:Name="IsBonusCheckBox" Content="Повышенная сложность (начисляет 2 балла вместо 1)" FontWeight="SemiBold" Foreground="{StaticResource MidnightFrostBrush}"/>
+                </Border>
+
+                <TextBlock Text="Варианты ответа (отметьте правильный слева)" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" FontSize="12" Margin="0,0,0,6"/>
+
+                <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="28"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <RadioButton x:Name="Radio0" GroupName="CorrectOption" IsChecked="True" VerticalAlignment="Center"/>
+                    <TextBox x:Name="Option0TextBox" Grid.Column="1" Style="{StaticResource ModernTextBoxStyle}"/>
+                </Grid>
+
+                <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="28"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <RadioButton x:Name="Radio1" GroupName="CorrectOption" VerticalAlignment="Center"/>
+                    <TextBox x:Name="Option1TextBox" Grid.Column="1" Style="{StaticResource ModernTextBoxStyle}"/>
+                </Grid>
+
+                <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="28"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <RadioButton x:Name="Radio2" GroupName="CorrectOption" VerticalAlignment="Center"/>
+                    <TextBox x:Name="Option2TextBox" Grid.Column="1" Style="{StaticResource ModernTextBoxStyle}"/>
+                </Grid>
+
+                <Grid Margin="0,4,0,18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="28"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <RadioButton x:Name="Radio3" GroupName="CorrectOption" VerticalAlignment="Center"/>
+                    <TextBox x:Name="Option3TextBox" Grid.Column="1" Style="{StaticResource ModernTextBoxStyle}"/>
+                </Grid>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Отмена" Style="{StaticResource SecondaryButtonStyle}" Width="100" Margin="0,0,10,0" Click="CancelButton_Click"/>
+                    <Button Content="Сохранить вопрос" Style="{StaticResource ModernButtonStyle}" Width="150" Click="SaveButton_Click"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+
+</Window>
