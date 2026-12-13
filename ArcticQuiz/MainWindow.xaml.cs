@@ -1,229 +1,315 @@
-﻿using System.Linq;
+﻿using System;
+using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace ArcticQuiz
 {
     public partial class MainWindow : Window
     {
-        private readonly QuizManager _manager;
-        private Quiz? _activeQuiz;
+        private readonly QuizManager _quizManager;
+        private readonly DispatcherTimer _thinkTimer; private readonly DispatcherTimer _quizStopwatchTimer;
+        private int _elapsedSeconds;
+
+
+
+        private Quiz? _currentQuiz;
         private int _currentQuestionIndex;
         private int _correctAnswersCount;
+        private int _wrongAnswersCount;
         private int _earnedPoints;
-        private int _maxPossiblePoints;
+        private int _totalMaxPoints;
+        private bool _isAnswerSubmitted;
 
         public MainWindow()
+
         {
             InitializeComponent();
 
-            _manager = new QuizManager(new JsonQuizStorage());
-            _manager.QuizzesUpdated += RefreshQuizzesList;
-            _manager.WrongAnswerMade += ShowHuskySupport;
+            var storage = new JsonDataStorage<List<Quiz>>();
+            _quizManager = new QuizManager(storage);
+            _quizManager.QuizzesUpdated += RefreshQuizzesList;
+            _quizManager.AnswerEvaluated += OnAnswerEvaluated;
 
-            RefreshQuizzesList();
-        }
-
-        private void ShowHuskySupport(string supportMessage)
-        {
-            HuskySpeechText.Text = supportMessage;
-            HuskySupportPanel.Visibility = Visibility.Visible;
-
-            var slideUp = new DoubleAnimation
+            _thinkTimer = new DispatcherTimer
             {
-                From = 120,
-                To = 0,
-                Duration = TimeSpan.FromMilliseconds(400),
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                Interval = TimeSpan.FromSeconds(6)
+            };
+            _thinkTimer.Tick += ThinkTimer_Tick;
+            _quizStopwatchTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(1)
+            };
+            _quizStopwatchTimer.Tick += (s, e) =>
+            {
+                _elapsedSeconds++;
+                TimerTextBlock.Text = $"⏱ {TimeSpan.FromSeconds(_elapsedSeconds):mm\\:ss}";
             };
 
-            HuskySlideTransform.BeginAnimation(TranslateTransform.YProperty, slideUp);
-        }
 
+            RefreshQuizzesList();
+            SetHuskyState("husky_hi.png", "Гав! Привет! Выбирай тему слева, и мы начнём!");
+        }
 
         private void RefreshQuizzesList()
         {
-            int prevIndex = QuizzesListBox.SelectedIndex;
             QuizzesListBox.ItemsSource = null;
-            QuizzesListBox.ItemsSource = _manager.Quizzes;
-
-            if (_manager.Quizzes.Count > 0)
+            QuizzesListBox.ItemsSource = _quizManager.Quizzes;
+            if (_quizManager.Quizzes.Count > 0)
             {
-                QuizzesListBox.SelectedIndex = prevIndex >= 0 && prevIndex < _manager.Quizzes.Count ? prevIndex : 0;
+                QuizzesListBox.SelectedIndex = 0;
             }
         }
 
-        private void StartQuizButton_Click(object sender, RoutedEventArgs e)
+        private void SetHuskyState(string imageFileName, string speech)
+        {
+            try
+            {
+                HuskyImage.Source = new BitmapImage(new Uri($"pack://application:,,,/Images/{imageFileName}"));
+
+                var fadeIn = new DoubleAnimation(0.25, 1.0, TimeSpan.FromMilliseconds(320));
+                HuskyImage.BeginAnimation(OpacityProperty, fadeIn);
+                SpeechBubble.BeginAnimation(OpacityProperty, fadeIn);
+            }
+            catch
+            {
+            }
+            HuskySpeechText.Text = speech;
+        }
+
+        private void ThinkTimer_Tick(object? sender, EventArgs e)
+        {
+            _thinkTimer.Stop();
+            if (!_isAnswerSubmitted)
+            {
+                SetHuskyState("husky_think.png", "Хм-м... Сложный вопрос? Не спеши, подумай как следует!");
+            }
+        }
+
+        private void OnAnswerEvaluated(bool isCorrect, string phrase)
+        {
+            if (isCorrect)
+            {
+                SetHuskyState("husky_happy.png", phrase);
+            }
+            else
+            {
+                SetHuskyState("husky_sad.png", phrase);
+            }
+        }
+
+        private void StartQuiz_Click(object sender, RoutedEventArgs e)
         {
             if (QuizzesListBox.SelectedItem is not Quiz selectedQuiz)
             {
-                MessageBox.Show("Сначала выберите викторину из списка.");
+                MessageBox.Show("Пожалуйста, выберите викторину из списка.", "Внимание", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             if (selectedQuiz.Questions.Count == 0)
             {
-                MessageBox.Show("В этой викторине пока нет вопросов.");
+                MessageBox.Show("В этой викторине пока нет вопросов. Добавьте их через кнопку «+ Добавить опрос».", "Пустая викторина", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            _activeQuiz = selectedQuiz;
+            BeginQuiz(selectedQuiz);
+        }
+
+        private void RestartQuiz_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentQuiz != null)
+            {
+                BeginQuiz(_currentQuiz);
+            }
+        }
+
+        private void BeginQuiz(Quiz quiz)
+        {
+            _currentQuiz = quiz;
             _currentQuestionIndex = 0;
             _correctAnswersCount = 0;
+            _wrongAnswersCount = 0;
             _earnedPoints = 0;
-            _maxPossiblePoints = _activeQuiz.Questions.Sum(q => q.Points);
+            _totalMaxPoints = 0;
 
-            WelcomePanel.Visibility = Visibility.Collapsed;
-            ResultsPanel.Visibility = Visibility.Collapsed;
-            QuizPlayPanel.Visibility = Visibility.Visible;
+            foreach (var q in _currentQuiz.Questions)
+            {
+                _totalMaxPoints += q.Points;
+            }
 
-            ShowCurrentQuestion();
+            MenuView.Visibility = Visibility.Collapsed;
+            ResultView.Visibility = Visibility.Collapsed;
+            QuizView.Visibility = Visibility.Visible;
+
+            QuizHeaderTitle.Text = _currentQuiz.Title;
+            _elapsedSeconds = 0;
+            TimerTextBlock.Text = "⏱ 00:00";
+            _quizStopwatchTimer.Start();
+
+            LoadQuestion();
         }
 
-        private void ShowCurrentQuestion()
+        private void LoadQuestion()
         {
-            if (_activeQuiz == null) return;
+            if (_currentQuiz == null) return;
 
-            var question = _activeQuiz.Questions[_currentQuestionIndex];
-            int total = _activeQuiz.Questions.Count;
+            _isAnswerSubmitted = false;
+            ActionButton.Content = "Ответить";
 
-            ActiveQuizTitleText.Text = _activeQuiz.Title;
-            ProgressText.Text = $"Вопрос {_currentQuestionIndex + 1} из {total}";
-            LiveScoreText.Text = $"Баллы: {_earnedPoints}";
-            QuizProgressBar.Value = ((double)(_currentQuestionIndex + 1) / total) * 100;
+            var question = _currentQuiz.Questions[_currentQuestionIndex];
+            QuestionCounterText.Text = $"Вопрос {_currentQuestionIndex + 1} из {_currentQuiz.Questions.Count}";
+            QuizProgressBar.Maximum = _currentQuiz.Questions.Count;
+            QuizProgressBar.Value = _currentQuestionIndex + 1;
 
-            DifficultyText.Text = question.DifficultyLabel;
-            if (question is BonusQuestion)
+            HardBadge.Visibility = question is HardQuestion ? Visibility.Visible : Visibility.Collapsed;
+            QuestionTextBlock.Text = question.Text;
+
+            AnswersPanel.Children.Clear();
+            var optionStyle = (Style)FindResource("AnswerOptionStyle");
+
+            for (int i = 0; i < question.Options.Count; i++)
             {
-                DifficultyBadge.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#28405B"));
-                DifficultyText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FFFFFF"));
+                var radio = new RadioButton
+                {
+                    Content = question.Options[i],
+                    Tag = i,
+                    Style = optionStyle
+                };
+                AnswersPanel.Children.Add(radio);
+            }
+
+            SetHuskyState("husky_wait.png", "Внимательно читай вопрос, я жду твой ответ!");
+            _thinkTimer.Stop();
+            _thinkTimer.Start();
+        }
+
+        private void ActionButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentQuiz == null) return;
+
+            if (!_isAnswerSubmitted)
+            {
+                int selectedIndex = -1;
+                foreach (var child in AnswersPanel.Children)
+                {
+                    if (child is RadioButton rb && rb.IsChecked == true)
+                    {
+                        selectedIndex = (int)rb.Tag;
+                        break;
+                    }
+                }
+
+                if (selectedIndex == -1)
+                {
+                    MessageBox.Show("Выберите один из вариантов ответа!", "Ответ не выбран", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                _thinkTimer.Stop();
+                _isAnswerSubmitted = true;
+
+                var question = _currentQuiz.Questions[_currentQuestionIndex];
+                bool isCorrect = question.CheckAnswer(selectedIndex);
+
+                if (isCorrect)
+                {
+                    _correctAnswersCount++;
+                    _earnedPoints += question.Points;
+                }
+                else
+                {
+                    _wrongAnswersCount++;
+                }
+
+                foreach (var child in AnswersPanel.Children)
+                {
+                    if (child is RadioButton rb)
+                    {
+                        rb.IsEnabled = false;
+                        int idx = (int)rb.Tag;
+                        if (idx == question.CorrectOptionIndex)
+                        {
+                            rb.Foreground = (Brush)FindResource("SuccessBrush");
+                            rb.FontWeight = FontWeights.Bold;
+                        }
+                        else if (idx == selectedIndex && !isCorrect)
+                        {
+                            rb.Foreground = (Brush)FindResource("DangerBrush");
+                        }
+                    }
+                }
+
+                _quizManager.NotifyAnswerEvaluated(isCorrect);
+                ActionButton.Content = _currentQuestionIndex + 1 < _currentQuiz.Questions.Count
+                    ? "Следующий вопрос →"
+                    : "Показать результаты 🏆";
             }
             else
             {
-                DifficultyBadge.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D0DFEB"));
-                DifficultyText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#28405B"));
+                _currentQuestionIndex++;
+                if (_currentQuestionIndex < _currentQuiz.Questions.Count)
+                {
+                    LoadQuestion();
+                }
+                else
+                {
+                    ShowResults(); _quizStopwatchTimer.Stop();
+                    FinalTimeText.Text = $"⏱ Время прохождения: {TimeSpan.FromSeconds(_elapsedSeconds):mm\\:ss}";
+
+                }
             }
-
-            QuestionTextBlock.Text = question.Text;
-            Opt0Radio.Content = question.Options[0];
-            Opt1Radio.Content = question.Options[1];
-            Opt2Radio.Content = question.Options[2];
-            Opt3Radio.Content = question.Options[3];
-
-            Opt0Radio.IsChecked = false;
-            Opt1Radio.IsChecked = false;
-            Opt2Radio.IsChecked = false;
-            Opt3Radio.IsChecked = false;
-
-            SetOptionsEnabled(true);
-            FeedbackBorder.Visibility = Visibility.Collapsed;
-            HuskySupportPanel.Visibility = Visibility.Collapsed;
-            SubmitAnswerButton.Visibility = Visibility.Visible;
-            NextQuestionButton.Visibility = Visibility.Collapsed;
         }
 
-        private void SubmitAnswerButton_Click(object sender, RoutedEventArgs e)
+        private void ShowResults()
         {
-            if (_activeQuiz == null) return;
+            _thinkTimer.Stop(); _quizStopwatchTimer.Stop();
 
-            int selectedIndex = -1;
-            if (Opt0Radio.IsChecked == true) selectedIndex = 0;
-            else if (Opt1Radio.IsChecked == true) selectedIndex = 1;
-            else if (Opt2Radio.IsChecked == true) selectedIndex = 2;
-            else if (Opt3Radio.IsChecked == true) selectedIndex = 3;
+            QuizView.Visibility = Visibility.Collapsed;
+            ResultView.Visibility = Visibility.Visible;
 
-            if (selectedIndex == -1)
+            ScoreSummaryText.Text = $"Набрано баллов: {_earnedPoints} из {_totalMaxPoints}";
+            CorrectCountText.Text = $"✔ Правильных ответов: {_correctAnswersCount}";
+            WrongCountText.Text = $"✖ Ошибок: {_wrongAnswersCount}";
+
+            SetHuskyState("husky_win.png", "Ура! Викторина пройдена! Держи заслуженную медаль!");
+        }
+
+        private void BackToMenu_Click(object sender, RoutedEventArgs e)
+        {
+            _thinkTimer.Stop();
+            QuizView.Visibility = Visibility.Collapsed;
+            ResultView.Visibility = Visibility.Collapsed;
+            MenuView.Visibility = Visibility.Visible;
+
+            SetHuskyState("husky_hi.png", "С возвращением! Выбирай следующую тему!");
+        }
+
+        private void AddQuestion_Click(object sender, RoutedEventArgs e)
+        {
+            var addWindow = new AddQuestionWindow(_quizManager)
             {
-                MessageBox.Show("Выберите один из вариантов ответа.");
+                Owner = this
+            };
+            addWindow.ShowDialog();
+        }
+
+        private void DeleteQuiz_Click(object sender, RoutedEventArgs e)
+        {
+            if (QuizzesListBox.SelectedItem is not Quiz selectedQuiz)
+            {
+                MessageBox.Show("Выберите викторину, которую хотите удалить.", "Внимание", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-
-            var question = _activeQuiz.Questions[_currentQuestionIndex];
-            bool isCorrect = question.CheckAnswer(selectedIndex);
-
-            SetOptionsEnabled(false);
-            FeedbackBorder.Visibility = Visibility.Visible;
-
-            if (isCorrect)
+            var result = MessageBox.Show($"Удалить викторину «{selectedQuiz.Title}»?", "Подтверждение удаления", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (result == MessageBoxResult.Yes)
             {
-                _correctAnswersCount++;
-                _earnedPoints += question.Points;
-                LiveScoreText.Text = $"Баллы: {_earnedPoints}";
-
-                FeedbackBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DCFCE7"));
-                FeedbackText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#166534"));
-                FeedbackText.Text = $"✔ Верно! +{question.Points} балл(а)";
+                _quizManager.DeleteQuiz(selectedQuiz);
+                SetHuskyState("husky_hi.png", "Викторина удалена! Можем выбрать другую или создать новую.");
             }
-            else
-            {
-                string rightAnswer = question.Options[question.CorrectOptionIndex];
-                FeedbackBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FDE8EA"));
-                FeedbackText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#991B1B"));
-                FeedbackText.Text = $"✖ Неверно. Правильный ответ: {rightAnswer}";
-
-                _manager.NotifyWrongAnswer();
-            }
-
-            SubmitAnswerButton.Visibility = Visibility.Collapsed;
-            NextQuestionButton.Content = _currentQuestionIndex + 1 < _activeQuiz.Questions.Count
-                ? "Следующий вопрос →"
-                : "Завершить викторину";
-            NextQuestionButton.Visibility = Visibility.Visible;
-        }
-
-        private void NextQuestionButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (_activeQuiz == null) return;
-
-            _currentQuestionIndex++;
-            if (_currentQuestionIndex < _activeQuiz.Questions.Count)
-            {
-                ShowCurrentQuestion();
-            }
-            else
-            {
-                QuizPlayPanel.Visibility = Visibility.Collapsed;
-                ResultsPanel.Visibility = Visibility.Visible;
-
-                ResultAnswersText.Text = $"Правильных ответов: {_correctAnswersCount} из {_activeQuiz.Questions.Count}";
-                ResultPointsText.Text = $"Набрано баллов: {_earnedPoints} из {_maxPossiblePoints}";
-            }
-        }
-
-        private void RestartQuizButton_Click(object sender, RoutedEventArgs e)
-        {
-            StartQuizButton_Click(sender, e);
-        }
-
-        private void OpenAddQuestionButton_Click(object sender, RoutedEventArgs e)
-        {
-            string? selectedTitle = (QuizzesListBox.SelectedItem as Quiz)?.Title;
-            var window = new AddQuestionWindow(_manager, selectedTitle) { Owner = this };
-            window.ShowDialog();
-        }
-
-        private void DeleteQuizButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (QuizzesListBox.SelectedItem is not Quiz selectedQuiz) return;
-
-            var confirm = MessageBox.Show($"Удалить викторину «{selectedQuiz.Title}»?", "Подтверждение", MessageBoxButton.YesNo);
-            if (confirm == MessageBoxResult.Yes)
-            {
-                _manager.DeleteQuiz(selectedQuiz);
-                WelcomePanel.Visibility = Visibility.Visible;
-                QuizPlayPanel.Visibility = Visibility.Collapsed;
-                ResultsPanel.Visibility = Visibility.Collapsed;
-            }
-        }
-
-        private void SetOptionsEnabled(bool isEnabled)
-        {
-            Opt0Radio.IsEnabled = isEnabled;
-            Opt1Radio.IsEnabled = isEnabled;
-            Opt2Radio.IsEnabled = isEnabled;
-            Opt3Radio.IsEnabled = isEnabled;
         }
     }
 }

@@ -1,23 +1,80 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Windows.Documents;
 
 namespace ArcticQuiz
 {
+    public interface IDataStorage<T>
+    {
+        void Save(string filePath, T data);
+        T Load(string filePath);
+    }
+
+    public class JsonDataStorage<T> : IDataStorage<T> where T : new()
+    {
+        private readonly JsonSerializerOptions _options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+
+        public void Save(string filePath, T data)
+        {
+            string json = JsonSerializer.Serialize(data, _options);
+            File.WriteAllText(filePath, json);
+        }
+
+        public T Load(string filePath)
+        {
+            if (!File.Exists(filePath))
+                return new T();
+
+            try
+            {
+                string json = File.ReadAllText(filePath);
+                return JsonSerializer.Deserialize<T>(json, _options) ?? new T();
+            }
+            catch
+            {
+                return new T();
+            }
+        }
+    }
+
     [JsonDerivedType(typeof(StandardQuestion), typeDiscriminator: "standard")]
-    [JsonDerivedType(typeof(BonusQuestion), typeDiscriminator: "bonus")]
+    [JsonDerivedType(typeof(HardQuestion), typeDiscriminator: "hard")]
     public abstract class QuestionBase
     {
-        public string Text { get; set; } = string.Empty;
-        public List<string> Options { get; set; } = new List<string>();
-        public int CorrectOptionIndex { get; set; }
+        private string _text = string.Empty;
+        private List<string> _options = new List<string>();
+        private int _correctOptionIndex;
+
+        public string Text
+        {
+            get => _text;
+            set => _text = string.IsNullOrWhiteSpace(value) ? "Вопрос без текста" : value;
+        }
+
+        public List<string> Options
+        {
+            get => _options;
+            set => _options = value ?? new List<string>();
+        }
+
+        public int CorrectOptionIndex
+        {
+            get => _correctOptionIndex;
+            set => _correctOptionIndex = value;
+        }
 
         public abstract int Points { get; }
-        public abstract string DifficultyLabel { get; }
 
-        public bool CheckAnswer(int selectedIndex)
+        public virtual bool CheckAnswer(int selectedIndex)
         {
             return selectedIndex == CorrectOptionIndex;
         }
@@ -26,73 +83,47 @@ namespace ArcticQuiz
     public class StandardQuestion : QuestionBase
     {
         public override int Points => 1;
-        public override string DifficultyLabel => "Базовый (1 балл)";
     }
 
-    public class BonusQuestion : QuestionBase
+    public class HardQuestion : QuestionBase
     {
         public override int Points => 2;
-        public override string DifficultyLabel => "Повышенный (2 балла)";
     }
 
     public class Quiz
     {
         public string Title { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
         public List<QuestionBase> Questions { get; set; } = new List<QuestionBase>();
-
-        public override string ToString()
-        {
-            return $"{Title} ({Questions.Count} вопр.)";
-        }
-    }
-
-    public interface IDataStorage<T>
-    {
-        void Save(string path, T data);
-        T Load(string path);
-    }
-
-    public class JsonQuizStorage : IDataStorage<List<Quiz>>
-    {
-        private readonly JsonSerializerOptions _options = new JsonSerializerOptions
-        {
-            WriteIndented = true
-        };
-
-        public void Save(string path, List<Quiz> data)
-        {
-            string json = JsonSerializer.Serialize(data, _options);
-            File.WriteAllText(path, json);
-        }
-
-        public List<Quiz> Load(string path)
-        {
-            if (!File.Exists(path))
-                return new List<Quiz>();
-
-            string json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<List<Quiz>>(json, _options) ?? new List<Quiz>();
-        }
     }
 
     public class QuizManager
     {
-        private readonly List<Quiz> _quizzes;
         private readonly IDataStorage<List<Quiz>> _storage;
         private readonly string _filePath;
+        private readonly List<Quiz> _quizzes;
         private readonly Random _rng = new Random();
+
+        private readonly List<string> _praisePhrases = new List<string>
+        {
+            "Гав-гав! Блестящий ответ, так держать!",
+            "Молодчина! Отличное знание C#, горжусь тобой!",
+            "Супер! Ты щёлкаешь эти вопросы как орешки!",
+            "Красота! Код компилируется без единой ошибки!",
+            "Идеально! Преподаватель точно оценит такой уровень!"
+        };
 
         private readonly List<string> _supportPhrases = new List<string>
         {
-            "Гав! Не расстраивайся, даже профессионалы иногда путаются в теории!",
-            "Ошибаться — это нормально! Зато теперь точно запомнишь!",
-            "Почти угадал! Давай соберёмся на следующем вопросе!",
-            "Хвост пистолетом! На ошибках строится лучший код!",
-            "Ничего страшного! Я в тебя верю, погнали дальше!"
+            "Не расстраивайся! Ошибки бывают у каждого, идём дальше!",
+            "Ничего страшного, на ошибках учатся. Следующий точно возьмёшь!",
+            "Упс, баг в ответе! Но я в тебя верю, давай попробуем следующий вопрос!",
+            "Бывает! Даже опытные разработчики иногда путаются в синтаксисе.",
+            "Не сдавайся! Впереди ещё есть вопросы, чтобы набрать баллы!"
         };
 
         public event Action? QuizzesUpdated;
-        public event Action<string>? WrongAnswerMade;
+        public event Action<bool, string>? AnswerEvaluated;
 
         public IReadOnlyList<Quiz> Quizzes => _quizzes.AsReadOnly();
 
@@ -108,18 +139,25 @@ namespace ArcticQuiz
             }
         }
 
-        public void NotifyWrongAnswer()
+        public void NotifyAnswerEvaluated(bool isCorrect)
         {
-            string phrase = _supportPhrases[_rng.Next(_supportPhrases.Count)];
-            WrongAnswerMade?.Invoke(phrase);
+            string phrase = isCorrect
+                ? _praisePhrases[_rng.Next(_praisePhrases.Count)]
+                : _supportPhrases[_rng.Next(_supportPhrases.Count)];
+
+            AnswerEvaluated?.Invoke(isCorrect, phrase);
         }
 
         public void AddQuestionToQuiz(string quizTitle, QuestionBase question)
         {
-            var quiz = _quizzes.Find(q => q.Title.Equals(quizTitle, StringComparison.OrdinalIgnoreCase));
+            var quiz = _quizzes.FirstOrDefault(q => q.Title.Equals(quizTitle.Trim(), StringComparison.OrdinalIgnoreCase));
             if (quiz == null)
             {
-                quiz = new Quiz { Title = quizTitle };
+                quiz = new Quiz
+                {
+                    Title = quizTitle.Trim(),
+                    Description = "Пользовательская викторина по C#"
+                };
                 _quizzes.Add(quiz);
             }
 
@@ -135,7 +173,7 @@ namespace ArcticQuiz
             }
         }
 
-        private void SaveChanges()
+        public void SaveChanges()
         {
             _storage.Save(_filePath, _quizzes);
             QuizzesUpdated?.Invoke();
@@ -143,106 +181,94 @@ namespace ArcticQuiz
 
         private void SeedDefaultQuizzes()
         {
-            var oopQuiz = new Quiz { Title = "1. Принципы ООП в C#" };
-            oopQuiz.Questions.Add(new StandardQuestion
+            _quizzes.AddRange(new List<Quiz>
             {
-                Text = "Какое ключевое слово используется для наследования класса в C#?",
-                Options = new List<string> { "extends", "inherits", ":", "implements" },
-                CorrectOptionIndex = 2
-            });
-            oopQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Какой модификатор доступа скрывает поле класса от всех внешних классов?",
-                Options = new List<string> { "public", "private", "internal", "protected" },
-                CorrectOptionIndex = 1
-            });
-            oopQuiz.Questions.Add(new BonusQuestion
-            {
-                Text = "Какой модификатор запрещает создание экземпляров базового класса через new?",
-                Options = new List<string> { "static", "abstract", "sealed", "virtual" },
-                CorrectOptionIndex = 1
-            });
-            oopQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Сколько базовых классов может наследовать один класс в C#?",
-                Options = new List<string> { "Только один", "Два", "Сколько угодно", "Ни одного" },
-                CorrectOptionIndex = 0
-            });
-            oopQuiz.Questions.Add(new BonusQuestion
-            {
-                Text = "Какое слово позволяет переопределить виртуальный метод в классе-наследнике?",
-                Options = new List<string> { "virtual", "new", "override", "abstract" },
-                CorrectOptionIndex = 2
-            });
-
-            var eventsQuiz = new Quiz { Title = "2. Интерфейсы и события" };
-            eventsQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Что может содержать интерфейс в классическом C#?",
-                Options = new List<string> { "Поля данных", "Конструкторы", "Сигнатуры методов и свойств", "Статические поля" },
-                CorrectOptionIndex = 2
-            });
-            eventsQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Какой оператор используется для подписки метода на событие?",
-                Options = new List<string> { "=", "+=", "==", "->" },
-                CorrectOptionIndex = 1
-            });
-            eventsQuiz.Questions.Add(new BonusQuestion
-            {
-                Text = "Зачем при вызове события пишут MyEvent?.Invoke() вместо MyEvent.Invoke()?",
-                Options = new List<string> { "Для ускорения работы", "Чтобы избежать NullReferenceException без подписчиков", "Для асинхронного вызова", "Для очистки памяти" },
-                CorrectOptionIndex = 1
-            });
-            eventsQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Сколько интерфейсов может реализовать один класс в C#?",
-                Options = new List<string> { "Только один", "Не более трёх", "Сколько угодно через запятую", "Ни одного" },
-                CorrectOptionIndex = 2
-            });
-            eventsQuiz.Questions.Add(new BonusQuestion
-            {
-                Text = "Какое ключевое слово запрещает внешним классам вызывать событие напрямую?",
-                Options = new List<string> { "delegate", "event", "readonly", "sealed" },
-                CorrectOptionIndex = 1
-            });
-
-            var advancedQuiz = new Quiz { Title = "3. Исключения, JSON и NUnit" };
-            advancedQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Какой блок конструкции try-catch выполняется всегда независимо от ошибки?",
-                Options = new List<string> { "catch", "throw", "finally", "default" },
-                CorrectOptionIndex = 2
-            });
-            advancedQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Какой класс в System.Text.Json используется для сериализации объектов?",
-                Options = new List<string> { "JsonConvert", "JsonSerializer", "XmlSerializer", "BinaryFormatter" },
-                CorrectOptionIndex = 1
-            });
-            advancedQuiz.Questions.Add(new BonusQuestion
-            {
-                Text = "Какой атрибут NUnit ставится над классом с модульными тестами?",
-                Options = new List<string> { "[Test]", "[TestCase]", "[TestFixture]", "[SetUp]" },
-                CorrectOptionIndex = 2
-            });
-            advancedQuiz.Questions.Add(new StandardQuestion
-            {
-                Text = "Как правильно сравнивать два объекта класса без переопределённого Equals в тестах?",
-                Options = new List<string> { "Через оператор ==", "Через Assert.AreEqual(a, b)", "Через строковое представление .ToString()", "Через GetHashCode()" },
-                CorrectOptionIndex = 2
-            });
-            advancedQuiz.Questions.Add(new BonusQuestion
-            {
-                Text = "Почему вызов метода внутри Assert.Throws оборачивают в лямбду () => method()?",
-                Options = new List<string> { "Чтобы исключение перехватил Assert, а не упал сам тест", "Для передачи по ссылке", "Иначе код не скомпилируется", "Для работы с async" },
-                CorrectOptionIndex = 0
-            });
-
-            _quizzes.Add(oopQuiz);
-            _quizzes.Add(eventsQuiz);
-            _quizzes.Add(advancedQuiz);
-            _storage.Save(_filePath, _quizzes);
+                new Quiz
+                {
+                    Title = "Основы синтаксиса C#",
+                    Description = "Типы данных, циклы, массивы и базовые конструкции языка",
+                    Questions = new List<QuestionBase>
+                    {
+                        new StandardQuestion
+                        {
+                            Text = "Какой тип данных в C# является значимым (value type)?",
+                            Options = new List<string> { "string", "object", "int", "dynamic" },
+                            CorrectOptionIndex = 2
+                        },
+                        new StandardQuestion
+                        {
+                            Text = "Какое ключевое слово запрещает наследование от класса в C#?",
+                            Options = new List<string> { "static", "sealed", "private", "readonly" },
+                            CorrectOptionIndex = 1
+                        },
+                        new HardQuestion
+                        {
+                            Text = "Чем отличается ключевое слово ref от out при передаче параметров в метод?",
+                            Options = new List<string>
+                            {
+                                "ref требует инициализации переменной до передачи, а out — нет",
+                                "out работает только со строками, а ref — только с числами",
+                                "ref передаёт копию значения, а out — ссылку",
+                                "Ничем, это полные синонимы"
+                            },
+                            CorrectOptionIndex = 0
+                        }
+                    }
+                },
+                new Quiz
+                {
+                    Title = "Принципы ООП в C#",
+                    Description = "Инкапсуляция, наследование, полиморфизм и абстракция",
+                    Questions = new List<QuestionBase>
+                    {
+                        new StandardQuestion
+                        {
+                            Text = "Какой принцип ООП позволяет скрыть внутреннюю реализацию класса от внешнего кода?",
+                            Options = new List<string> { "Полиморфизм", "Наследование", "Инкапсуляция", "Композиция" },
+                            CorrectOptionIndex = 2
+                        },
+                        new StandardQuestion
+                        {
+                            Text = "Какое ключевое слово используется в классе-наследнике для переопределения виртуального метода?",
+                            Options = new List<string> { "virtual", "new", "override", "abstract" },
+                            CorrectOptionIndex = 2
+                        },
+                        new HardQuestion
+                        {
+                            Text = "Сколько интерфейсов может реализовать один класс в C#?",
+                            Options = new List<string> { "Только один", "Не более двух", "Сколько угодно", "Ни одного, если он уже наследует класс" },
+                            CorrectOptionIndex = 2
+                        }
+                    }
+                },
+                new Quiz
+                {
+                    Title = "События, интерфейсы и WPF",
+                    Description = "Делегаты, архитектура приложений и работа с интерфейсом в C#",
+                    Questions = new List<QuestionBase>
+                    {
+                        new StandardQuestion
+                        {
+                            Text = "На основе какого механизма в C# построены события (event)?",
+                            Options = new List<string> { "Массивы", "Делегаты", "Перечисления (enum)", "Атрибуты" },
+                            CorrectOptionIndex = 1
+                        },
+                        new StandardQuestion
+                        {
+                            Text = "Какой язык разметки используется для создания пользовательского интерфейса в WPF?",
+                            Options = new List<string> { "HTML", "XAML", "JSON", "CSS" },
+                            CorrectOptionIndex = 1
+                        },
+                        new HardQuestion
+                        {
+                            Text = "Какой класс в WPF используется для запуска таймера, безопасно обновляющего элементы интерфейса?",
+                            Options = new List<string> { "System.Threading.Timer", "DispatcherTimer", "Task.Delay", "Stopwatch" },
+CorrectOptionIndex = 1
+}
+}
+}
+});
+            SaveChanges();
         }
     }
 }

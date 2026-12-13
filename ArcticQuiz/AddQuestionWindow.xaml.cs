@@ -6,28 +6,25 @@ namespace ArcticQuiz
 {
     public partial class AddQuestionWindow : Window
     {
-        private readonly QuizManager _manager;
+        private readonly QuizManager _quizManager;
 
-        public AddQuestionWindow(QuizManager manager, string? preselectedQuizTitle = null)
+        public AddQuestionWindow(QuizManager quizManager)
         {
             InitializeComponent();
-            _manager = manager;
+            _quizManager = quizManager;
 
-            QuizTitleComboBox.ItemsSource = _manager.Quizzes.Select(q => q.Title).ToList();
-            if (!string.IsNullOrWhiteSpace(preselectedQuizTitle))
+            CategoryComboBox.ItemsSource = _quizManager.Quizzes.Select(q => q.Title).ToList();
+            if (CategoryComboBox.Items.Count > 0)
             {
-                QuizTitleComboBox.Text = preselectedQuizTitle;
-            }
-            else if (_manager.Quizzes.Count > 0)
-            {
-                QuizTitleComboBox.SelectedIndex = 0;
+                CategoryComboBox.SelectedIndex = 0;
             }
         }
 
-        private void SaveButton_Click(object sender, RoutedEventArgs e)
+        private void Save_Click(object sender, RoutedEventArgs e)
         {
-            string quizTitle = QuizTitleComboBox.Text.Trim();
+            string category = CategoryComboBox.Text.Trim();
             string questionText = QuestionTextBox.Text.Trim();
+
             var options = new List<string>
             {
                 Option0TextBox.Text.Trim(),
@@ -36,9 +33,15 @@ namespace ArcticQuiz
                 Option3TextBox.Text.Trim()
             };
 
-            if (string.IsNullOrEmpty(quizTitle) || string.IsNullOrEmpty(questionText) || options.Any(string.IsNullOrEmpty))
+            if (string.IsNullOrWhiteSpace(category) || string.IsNullOrWhiteSpace(questionText))
             {
-                MessageBox.Show("Заполните название викторины, текст вопроса и все 4 варианта ответа.");
+                MessageBox.Show("Укажите тему викторины и текст вопроса.", "Ошибка ввода", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (options.Any(string.IsNullOrWhiteSpace))
+            {
+                MessageBox.Show("Заполните все 4 варианта ответа.", "Ошибка ввода", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -47,28 +50,22 @@ namespace ArcticQuiz
             else if (Radio2.IsChecked == true) correctIndex = 2;
             else if (Radio3.IsChecked == true) correctIndex = 3;
 
-            QuestionBase question = IsBonusCheckBox.IsChecked == true
-                ? new BonusQuestion()
+            QuestionBase newQuestion = HardCheckBox.IsChecked == true
+                ? new HardQuestion()
                 : new StandardQuestion();
 
-            question.Text = questionText;
-            question.Options = options;
-            question.CorrectOptionIndex = correctIndex;
+            newQuestion.Text = questionText;
+            newQuestion.Options = options;
+            newQuestion.CorrectOptionIndex = correctIndex;
 
-            _manager.AddQuestionToQuiz(quizTitle, question);
-            MessageBox.Show("Вопрос успешно добавлен!");
-
-            QuestionTextBox.Clear();
-            Option0TextBox.Clear();
-            Option1TextBox.Clear();
-            Option2TextBox.Clear();
-            Option3TextBox.Clear();
-            Radio0.IsChecked = true;
-            IsBonusCheckBox.IsChecked = false;
+            _quizManager.AddQuestionToQuiz(category, newQuestion);
+            DialogResult = true;
+            Close();
         }
 
-        private void CancelButton_Click(object sender, RoutedEventArgs e)
+        private void Cancel_Click(object sender, RoutedEventArgs e)
         {
+            DialogResult = false;
             Close();
         }
     }

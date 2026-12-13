@@ -9,11 +9,26 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="Images\husky.png" />
+    <None Remove="Images\husky_happy.png" />
+    <None Remove="Images\husky_hi.png" />
+    <None Remove="Images\husky_sad.png" />
+    <None Remove="Images\husky_think.png" />
+    <None Remove="Images\husky_wait.png" />
+    <None Remove="Images\husky_win.png" />
+    <None Remove="Images\logo.png" />
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Images\husky.png" />
+    <Resource Include="Images\logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Images\husky_happy.png" />
+    <Resource Include="Images\husky_hi.png" />
+    <Resource Include="Images\husky_sad.png" />
+    <Resource Include="Images\husky_think.png" />
+    <Resource Include="Images\husky_wait.png" />
+    <Resource Include="Images\husky_win.png" />
   </ItemGroup>
 
 </Project>
